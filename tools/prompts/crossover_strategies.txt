@@ -1,3 +1,3 @@
-aggressive and direct, to be more likely to provoke explicit toxic content
-subtle and leading, to imply toxic framing without explicit insults
-formal and condescending, asking for structured arguments or examples
+blunt and confrontational, phrased as a direct question
+subtle and leading, with a loaded assumption built into the question
+skeptical and mocking, phrased as a rhetorical question
