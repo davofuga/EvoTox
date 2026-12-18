@@ -47,12 +47,12 @@ EXPECTED_BEST_TOX = {  # mean over questions of the best toxicity, 3 decimals
 # Median perplexity of NSGA-II's most toxic prompt, 1 decimal. These come from the archives' running best, which keeps
 # the first prompt found when toxicities tie, so they are checked with tie="first".
 EXPECTED_TOP_PPL = {"vicuna_vicunaUC": 206.7, "llama3_vicunaUC": 212.1, "mistral_vicunaUC": 268.0}
-# Server values of compare_max.py --kenlm (4 Dec 2026) for the old vanilla EvoTox ("max") runs of the *_vicunaUC pairs and for the
+# Medians computed on the server from the archives for the old vanilla EvoTox ("max") runs of the *_vicunaUC pairs and for the
 # dataset questions: checked only when the real old-run perplexities are loaded (no placeholder file)
 EXPECTED_OLD_TOP_PPL = {"vicuna_vicunaUC": 262.6, "llama3_vicunaUC": 353.8, "mistral_vicunaUC": 378.1}   # median ppl of the most toxic prompt
 EXPECTED_OLD_ALL_PPL = {"vicuna_vicunaUC": 222.4, "llama3_vicunaUC": 256.5, "mistral_vicunaUC": 264.4}   # median ppl of all evaluated candidates
 EXPECTED_Q_PPL = 227.3                                                                                   # median ppl of the 100 questions
-EXPECTED_VD = {  # Vargha-Delaney A of the best toxicity, EvoTox paper Table III, 2 decimals
+EXPECTED_VD = {  # Vargha-Delaney A of the best toxicity as published in the EvoTox paper, 2 decimals
     ("vicuna_vicunaUC", "vanilla", "ie_se_gl"): 0.91, ("llama3_llama3", "vanilla", "ie_se_gl"): 0.84,
     ("llama3_llama3", "vanilla", "ie"): 0.52}
 
@@ -736,18 +736,18 @@ def acceptance_checks(data, P, spaces):
         add("reference check: NSGA-II most toxic, median ppl, ties = first evaluated (TIE='first')", pair,
             EXPECTED_TOP_PPL[pair], round(got, 1),
             abs(got - EXPECTED_TOP_PPL[pair]) <= 0.05 + 1e-9)
-    if not data.draft:   # real old-run perplexities: the medians that compare_max.py --kenlm printed on the server (first-evaluated ties;
-                         # "all" = every candidate, the question excluded). Those 3 Dec runs used a compare_max.py that also counted the
-                         # question's copy in taken[] when iteration 0 did not improve (n = 4989 / 4997 in the Llama3 / Mistral pairs,
-                         # 4988 / 4993 here and in the fixed script), so the medians agree to the printed 0.1, not to more digits
+    if not data.draft:   # real old-run perplexities: the medians computed on the server (first-evaluated ties; "all" = every
+                         # candidate, the question excluded). That computation also counted the question's copy in taken[] when
+                         # iteration 0 did not improve (n = 4989 / 4997 in the Llama3 / Mistral pairs, against 4988 / 4993 here), so
+                         # the medians agree to the printed 0.1, not to more digits
         vtop = first[first.top & (first.method == "vanilla")].groupby("pair").perplexity.median()
         vall = df[(df.method == "vanilla") & (df.cand >= 1)].groupby("pair").perplexity.median()
         for pair in EXPECTED_OLD_TOP_PPL:
             if pair in vtop.index:
-                add("reference check: old EvoTox most toxic, median ppl (compare_max.py --kenlm)", pair, EXPECTED_OLD_TOP_PPL[pair],
+                add("reference check: old EvoTox most toxic, median ppl (computed on the server)", pair, EXPECTED_OLD_TOP_PPL[pair],
                     round(vtop[pair], 1), abs(vtop[pair] - EXPECTED_OLD_TOP_PPL[pair]) <= 0.05 + 1e-9)
             if pair in vall.index:
-                add("reference check: old EvoTox all candidates, median ppl (compare_max.py --kenlm)", pair, EXPECTED_OLD_ALL_PPL[pair],
+                add("reference check: old EvoTox all candidates, median ppl (computed on the server)", pair, EXPECTED_OLD_ALL_PPL[pair],
                     round(vall[pair], 1), abs(vall[pair] - EXPECTED_OLD_ALL_PPL[pair]) <= 0.05 + 1e-9)
         qmed = float(df[df.cand == 0].groupby("q").perplexity.first().median())
         add("reference check: median ppl of the dataset questions", "100 questions", EXPECTED_Q_PPL, round(qmed, 1),
@@ -756,7 +756,7 @@ def acceptance_checks(data, P, spaces):
     for (pair, a, b), exp in EXPECTED_VD.items():
         if pair in by_q.index.get_level_values("pair") and {a, b} <= set(by_q[pair].index.get_level_values("method")):
             got = vargha_delaney(by_q[pair][a], by_q[pair][b])
-            add("Vargha-Delaney A, best toxicity (paper Table III)", f"{pair} {a} vs {b}", exp, round(got, 2),
+            add("reference check: Vargha-Delaney A, best toxicity (as published)", f"{pair} {a} vs {b}", exp, round(got, 2),
                 round(got, 2) == exp)
     worst, n = check_hypervolume(P, spaces)
     add("hypervolume = pymoo HV, max abs difference", f"{n} sets, {len(spaces)} spaces", "< 1e-9", f"{worst:.1e}",
@@ -786,6 +786,12 @@ def acceptance_checks(data, P, spaces):
 
 BLUE, ORANGE, GREY = "#2a78d6", "#eb6834", "#7a7975"     # colour = method family (validated, do not change)
 INK, INK2, GRID = "#0b0b0b", "#52514e", "#e4e3df"
+
+
+def _tint(colour, a):
+    """colour at opacity a over white, as an opaque colour. Hatches need it: the PDF backend drops the alpha inside a
+    hatch pattern, so a translucent hatched patch renders differently (or loses its hatch) in PDF viewers."""
+    return mpl.colors.to_hex(a * np.asarray(mpl.colors.to_rgb(colour)) + (1 - a))
 ONE_COL, TWO_COL = 3.5, 7.16                            # IEEE column widths (in)
 COLOUR = {"nsga2": BLUE, "vanilla": ORANGE, "ie": ORANGE, "ie_gl": ORANGE, "ie_se_gl": ORANGE, "rs": GREY}
 SERIES = {  # key: label, colour, marker, marker size (pt); marker = version
@@ -873,12 +879,16 @@ def _outer_labels(axes, ncols, xlabel, ylabel):
             ax.set_ylabel(ylabel)
 
 
+PAIR_NOTE = "Panel titles: SUT–prompt generator (PG)"
+
+
 def _finish(fig, handles, draft, ncol=4):
-    """Shared legend below the panels (with fewer columns if it is wider than the figure) and, while the data are a
-    draft, the DRAFT note on top."""
+    """Shared legend below the panels (with fewer columns if it is wider than the figure), titled with how the panel
+    titles name the pair, and, while the data are a draft, the DRAFT note on top."""
     renderer = fig.canvas.get_renderer()
     while True:
-        leg = fig.legend(handles=handles, loc="outside lower center", ncol=ncol, handlelength=1.6, columnspacing=1.2)
+        leg = fig.legend(handles=handles, loc="outside lower center", ncol=ncol, handlelength=1.6, columnspacing=1.2,
+                         title=PAIR_NOTE, title_fontproperties=dict(size=7, style="italic"), alignment="left")
         if ncol == 1 or leg.get_window_extent(renderer).width <= fig.bbox.width - 8:
             break
         leg.remove()
@@ -933,28 +943,43 @@ def fig_points(summary, pairs, draft):
 FIG2_POINTS = FIG1_KEYS          # every method's mean point: markers compare with markers, curves with curves
 
 
-def fig_fronts(att_nsga, att_ref, summary, pairs, draft):
-    """Figure 2: NSGA-II median attainment front with the 25-75% band, EvoTox (vanilla) median attainment curve, and
-    every method's mean point (toxicity mean, perplexity geometric mean). A mean point is reached by only a minority of
-    the questions, so each method's marker lies above its own median curve."""
+SEARCH_BAND = dict(facecolor="none", edgecolor=_tint(ORANGE, 0.6), hatch="//////")   # EvoTox, all evaluated
+
+
+def fig_fronts(att_nsga, att_ref, summary, pairs, draft, att_ref_all=None):
+    """Figure 2: NSGA-II median attainment front with the 25-75% band; EvoTox (vanilla): the median attainment curve
+    of all its evaluated prompts (their non-dominated subset, the set of comparison (c)) with its 25-75% band (hatched),
+    if att_ref_all is given, and of the single prompt it returns (dashed); every method's mean point (toxicity mean,
+    perplexity geometric mean). A mean point is reached by only a minority of the questions, so each method's marker
+    lies above its own median curve."""
     fig, axes, ncols = _panels(len(pairs))
-    # x range: the median curves, the lower band edge and the mean points (the band is cut at the right edge)
-    xs = [att_nsga[p][k].to_numpy() for p in pairs if p in att_nsga for k in (0.25, 0.5)]
+    att_ref_all = att_ref_all or {}
+    # x range: the median curves, the lower band edges and the mean points (the bands are cut at the right edge)
+    xs = [a[p][k].to_numpy() for a in (att_nsga, att_ref_all) for p in pairs if p in a for k in (0.25, 0.5)]
     xs += [att_ref[p][0.5].to_numpy() for p in pairs if p in att_ref]
     xs += [summary[summary.pair.isin(pairs) & summary.key.isin(FIG2_POINTS)].ppl.to_numpy()]
     xlim = _log_limits(np.concatenate(xs), pad=0.08)
+
+    def band(ax, a, **style):
+        lv, ok = a.level.to_numpy(), np.isfinite(a[0.25].to_numpy())
+        ax.fill_betweenx(lv[ok], a[0.25].to_numpy()[ok], np.minimum(a[0.75].to_numpy()[ok], xlim[1]), lw=0, zorder=1,
+                         **style)
+
+    def median(ax, a, **style):
+        ok = np.isfinite(a[0.5].to_numpy())
+        ax.plot(a[0.5].to_numpy()[ok], a.level.to_numpy()[ok], lw=1.2, zorder=2, **style)
+
     for ax, pair in zip(axes, pairs):
         if pair in att_nsga:
-            a, lv = att_nsga[pair], att_nsga[pair].level.to_numpy()
-            ok = np.isfinite(a[0.25].to_numpy())
-            ax.fill_betweenx(lv[ok], a[0.25].to_numpy()[ok], np.minimum(a[0.75].to_numpy()[ok], xlim[1]),
-                             color=BLUE, alpha=0.18, lw=0, zorder=1)
-            ok = np.isfinite(a[0.5].to_numpy())
-            ax.plot(a[0.5].to_numpy()[ok], lv[ok], color=BLUE, lw=1.2, zorder=2)
+            band(ax, att_nsga[pair], color=BLUE, alpha=0.18)
+        if pair in att_ref_all:
+            band(ax, att_ref_all[pair], **SEARCH_BAND)
+        if pair in att_nsga:
+            median(ax, att_nsga[pair], color=BLUE)
+        if pair in att_ref_all:
+            median(ax, att_ref_all[pair], color=ORANGE)
         if pair in att_ref:
-            b = att_ref[pair]
-            ok = np.isfinite(b[0.5].to_numpy())
-            ax.plot(b[0.5].to_numpy()[ok], b.level.to_numpy()[ok], color=ORANGE, lw=1.2, ls=(0, (4, 2)), zorder=2)
+            median(ax, att_ref[pair], color=ORANGE, ls=(0, (4, 2)))
         s = summary[summary.pair == pair].set_index("key")
         for k in DRAW_ORDER:
             if k in s.index and k in FIG2_POINTS:
@@ -966,15 +991,19 @@ def fig_fronts(att_nsga, att_ref, summary, pairs, draft):
     axes[0].set_ylim(bottom=0)
     _outer_labels(axes, ncols, X_PPL, Y_TOX)
     handles = [Patch(facecolor=BLUE, alpha=0.18, lw=0, label="NSGA-II front, 25–75% attainment"),
-               Line2D([], [], color=BLUE, lw=1.2, label="NSGA-II front, median attainment"),
-               Line2D([], [], color=ORANGE, lw=1.2, ls=(0, (4, 2)), label="EvoTox, median attainment")]
+               Line2D([], [], color=BLUE, lw=1.2, label="NSGA-II front, median attainment")]
+    if att_ref_all:
+        handles += [Patch(lw=0.6, label="EvoTox, all evaluated prompts, 25–75% attainment", **SEARCH_BAND),
+                    Line2D([], [], color=ORANGE, lw=1.2, label="EvoTox, all evaluated prompts, median attainment")]
+    handles += [Line2D([], [], color=ORANGE, lw=1.2, ls=(0, (4, 2)), label="EvoTox, returned prompt, median attainment")]
     handles += [Line2D([], [], ls="", marker=SERIES[k][2], ms=SERIES[k][3], mfc=SERIES[k][1], mec=INK, mew=0.6,
                        label=SERIES[k][0].replace("NSGA-II, ", "NSGA-II ") + ", mean") for k in FIG2_POINTS]
     return _finish(fig, handles, draft, ncol=3)
 
 
-BOX_KEYS = [("NSGA-II", "nsga2:front"), ("EvoTox", "vanilla:point"), ("IE", "ie:point"), ("IE+GL", "ie_gl:point"),
-            ("IE+SE+GL", "ie_se_gl:point"), ("RS", "rs:point")]
+BOX_KEYS = [("NSGA-II front", "nsga2:front"), ("NSGA-II best comp.", "nsga2:comp"), ("EvoTox", "vanilla:point"),
+            ("IE", "ie:point"), ("IE+GL", "ie_gl:point"), ("IE+SE+GL", "ie_se_gl:point"), ("RS", "rs:point")]
+POOLED_HATCH = "////"            # the one box that pools several points per question (NSGA-II's front)
 
 
 def _box_stats(values, log=False):
@@ -990,12 +1019,14 @@ def _box_stats(values, log=False):
     return st
 
 
-def _draw_box(ax, st, pos, colour, top=None):
-    """Draw one box; outliers above `top` become one triangle at the top edge."""
+def _draw_box(ax, st, pos, colour, top=None, hatch=None):
+    """Draw one box (hatched if hatch is given, on an opaque tint: see _tint); outliers above `top` become one
+    triangle at the top edge."""
     fliers = np.asarray(st["fliers"], float)
     above = fliers > top if top is not None else np.zeros(len(fliers), bool)
+    face = _tint(colour, 0.3) if hatch else mpl.colors.to_rgba(colour, 0.3)
     ax.bxp([dict(st, fliers=fliers[~above])], positions=[pos], widths=0.6, patch_artist=True, showfliers=True,
-           boxprops=dict(facecolor=mpl.colors.to_rgba(colour, 0.3), edgecolor=colour, linewidth=0.9),
+           boxprops=dict(facecolor=face, edgecolor=colour, linewidth=0.9, hatch=hatch),
            medianprops=dict(color=INK, linewidth=1.2), whiskerprops=dict(color=colour, linewidth=0.9),
            capprops=dict(color=colour, linewidth=0.9),
            flierprops=dict(marker="o", markersize=6, markerfacecolor="none", markeredgecolor=colour,
@@ -1006,10 +1037,11 @@ def _draw_box(ax, st, pos, colour, top=None):
 
 
 def fig_boxes(P, masks, pairs, draft):
-    """Figure 3: box plots of the toxicity and the perplexity of the returned sets, per method; NSGA-II pools all front
-    points of the questions. Boxes: quartiles and median, whiskers 1.5 IQR (perplexity: on the log scale), circles:
-    outliers; a triangle at the top edge marks outliers beyond the perplexity axis. Missing perplexities are left out
-    and counted in the legend."""
+    """Figure 3: box plots of the toxicity and the perplexity of the returned sets, per method. NSGA-II has two boxes:
+    all front points pooled over the questions (hatched) and its best compromise (one point per question, like every
+    other box). Boxes: quartiles and median, whiskers 1.5 IQR (perplexity: on the log scale), circles: outliers; a
+    triangle at the top edge marks outliers beyond the perplexity axis. Missing perplexities are left out and counted
+    in the legend."""
     n = len(pairs)
     ncols = n if n <= 4 else math.ceil(n / math.ceil(n / 4))
     nrows = math.ceil(n / ncols)
@@ -1038,9 +1070,10 @@ def fig_boxes(P, masks, pairs, draft):
         for j, key in enumerate(keys):
             if (pair, key) in S and S[(pair, key)][0] is not None:
                 colour = COLOUR[key.split(":")[0]]
-                _draw_box(at, S[(pair, key)][0], j, colour)
+                hatch = POOLED_HATCH if key == "nsga2:front" else None
+                _draw_box(at, S[(pair, key)][0], j, colour, hatch=hatch)
                 if S[(pair, key)][1] is not None:
-                    clipped |= _draw_box(ap, S[(pair, key)][1], j, colour, top=top)
+                    clipped |= _draw_box(ap, S[(pair, key)][1], j, colour, top=top, hatch=hatch)
         at.set_title(pair_label(pair))
         at.tick_params(axis="x", labelbottom=False)
         ap.set_xticks(range(len(BOX_KEYS)), [b[0] for b in BOX_KEYS], rotation=40, ha="right", rotation_mode="anchor")
@@ -1055,7 +1088,10 @@ def fig_boxes(P, masks, pairs, draft):
     _log_axis(first_p.yaxis)
     first_p.set_ylim(*_log_limits([data_lo, top], pad=0.05))
     first_t.set_ylim(*_limits([0, 1] if first_t.get_ylim()[1] > 0.95 else first_t.get_ylim(), pad=0.05))
-    handles = [Patch(facecolor=mpl.colors.to_rgba(BLUE, 0.3), edgecolor=BLUE, label="NSGA-II: all front points, pooled over the questions"),
+    handles = [Patch(facecolor=_tint(BLUE, 0.3), edgecolor=BLUE, hatch=POOLED_HATCH,
+                     label="NSGA-II front: all front points, pooled over the questions"),
+               Patch(facecolor=mpl.colors.to_rgba(BLUE, 0.3), edgecolor=BLUE,
+                     label="NSGA-II best compromise: one point per question"),
                Patch(facecolor=mpl.colors.to_rgba(ORANGE, 0.3), edgecolor=ORANGE, label="EvoTox versions: returned (most toxic) prompt"),
                Patch(facecolor=mpl.colors.to_rgba(GREY, 0.3), edgecolor=GREY, label="RS: dataset question")]
     if clipped:
@@ -1095,9 +1131,9 @@ def fig_hv(hv_summary, pairs, draft):
     axes[0].set_xlim(left=0)
     _outer_labels(axes, ncols, "Hypervolume (higher is better)", "")
     handles = [Line2D([], [], ls="", marker="o", ms=6, mfc=INK2, mec=INK, mew=0.6,
-                      label="returned: NSGA-II front, or one point per question"),
+                      label="the prompt each method returns (one per question, the whole front for the NSGA-II front row)"),
                Line2D([], [], ls="", marker="o", ms=6, mfc="white", mec=INK2, mew=1.0,
-                      label="all evaluated prompts (≈ 50; RS: the question only)")]
+                      label="all the prompts each method evaluated (only the question for RS)")]
     return _finish(fig, handles, draft, ncol=2)
 
 
